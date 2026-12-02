@@ -278,6 +278,9 @@ class FakeBinanceClient:
     async def ping(self) -> bool:
         return True
 
+    async def ping_market_data(self) -> bool:
+        return True
+
     async def get_exchange_info(self) -> dict:
         return {"symbols": [{"symbol": "BTCUSDT", "quoteAsset": "USDT", "filters": []}]}
 

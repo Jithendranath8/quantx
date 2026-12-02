@@ -75,6 +75,79 @@ class TestHealthEndpoints:
         assert execution["healthy"] is True
 
     @pytest.mark.asyncio
+    async def test_cron_mode_does_not_ping_the_broker(
+        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+    ) -> None:
+        """With no worker expected, nothing answers a broker ping, so it only
+        ever ran to its timeout and made every dashboard load seconds slower."""
+        from app.api.v1.endpoints import health
+
+        async def _must_not_run() -> None:
+            raise AssertionError("broker was pinged in cron mode")
+
+        monkeypatch.setattr(health, "_celery_status", _must_not_run)
+        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json()["subsystems"]["celery_workers"]["status"] == "CRON_MODE"
+
+    @pytest.mark.asyncio
+    async def test_paper_only_deploy_probes_the_market_data_host(
+        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+    ) -> None:
+        """Without credentials nothing uses the trading venue, so a venue that
+        is geo-blocked from this region must not mark the platform degraded."""
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "binance_api_key", "")
+
+        async def _venue_blocked() -> bool:
+            return False
+
+        monkeypatch.setattr(stub_binance, "ping", _venue_blocked, raising=False)
+        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        binance = response.json()["subsystems"]["binance_rest"]
+        assert binance["host"] == "market_data"
+        assert binance["healthy"] is True
+
+    @pytest.mark.asyncio
+    async def test_live_credentials_probe_the_trading_venue(
+        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+    ) -> None:
+        """Live orders need the venue, so with credentials an unreachable venue shows."""
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "binance_api_key", "key")
+        monkeypatch.setattr(get_settings(), "binance_secret", "secret")
+
+        async def _venue_blocked() -> bool:
+            return False
+
+        monkeypatch.setattr(stub_binance, "ping", _venue_blocked, raising=False)
+        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        binance = response.json()["subsystems"]["binance_rest"]
+        assert binance["host"] == "trading"
+        assert binance["healthy"] is False
+
+    @pytest.mark.asyncio
+    async def test_expected_worker_that_is_down_is_reported(
+        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+    ) -> None:
+        """A stack that runs a dedicated worker still surfaces a dead one."""
+        from app.api.v1.endpoints import health
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "celery_worker_expected", True)
+
+        async def _no_reply() -> tuple[bool, dict]:
+            return False, {"worker_count": 0, "error": "timeout"}
+
+        monkeypatch.setattr(health, "_celery_status", _no_reply)
+        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        celery = response.json()["subsystems"]["celery_workers"]
+        assert celery["status"] == "UNAVAILABLE"
+        assert celery["healthy"] is False
+
+    @pytest.mark.asyncio
     async def test_system_health_reflects_a_tripped_breaker(
         self, client: AsyncClient, auth_headers: dict, stub_binance
     ) -> None:

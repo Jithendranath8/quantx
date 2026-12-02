@@ -261,6 +261,15 @@ class BinanceClient:
             logger.error("binance_ping_failed", error=str(e))
             return False
 
+    async def ping_market_data(self) -> bool:
+        """Test connectivity to the public market-data host (prices, candles, depth)."""
+        try:
+            await self._request("GET", "/api/v3/ping", base_url=self.market_data_base_url)
+            return True
+        except Exception as e:
+            logger.error("binance_market_data_ping_failed", error=type(e).__name__)
+            return False
+
     async def get_server_time(self) -> int:
         """Fetch Binance server time in milliseconds."""
         data = await self._request("GET", "/api/v3/time")

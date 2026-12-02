@@ -149,16 +149,18 @@ async def system_health_center(user: CurrentUser, db: DBSession) -> dict[str, An
     subsystems["redis_cache"] = _entry(redis_ok, redis_ms, redis_err)
 
     # ── Celery workers (real broker ping) ────────────────────────────
-    celery_ok, celery_detail = await _celery_status()
-    if celery_ok:
-        celery_status, celery_healthy = "ACTIVE", True
-    elif not settings.celery_worker_expected:
+    if not settings.celery_worker_expected:
         # Serverless / free-tier deploy: periodic jobs run via the scheduled
         # cron endpoint, not an always-on worker. No worker is the intended
-        # design here, so report it as such rather than as an outage.
+        # design here, so report it as such rather than as an outage. The
+        # broker is not pinged: with no worker to answer, the ping always ran
+        # to its full timeout, adding seconds to every dashboard load and
+        # leaving a blocked thread behind each time.
         celery_status, celery_healthy = "CRON_MODE", True
+        celery_detail: dict[str, Any] = {"worker_count": 0}
     else:
-        celery_status, celery_healthy = "UNAVAILABLE", False
+        celery_ok, celery_detail = await _celery_status()
+        celery_status, celery_healthy = ("ACTIVE", True) if celery_ok else ("UNAVAILABLE", False)
     subsystems["celery_workers"] = {
         "status": celery_status,
         "healthy": celery_healthy,
@@ -166,10 +168,20 @@ async def system_health_center(user: CurrentUser, db: DBSession) -> dict[str, An
     }
 
     # ── Binance REST ─────────────────────────────────────────────────
-    binance_ok, binance_ms, binance_err = await _timed(get_binance_client().ping())
+    # Probe the host this deploy actually depends on. Without exchange
+    # credentials nothing reaches the trading venue: prices, candles, depth and
+    # paper fills all read the public market-data mirror. Pinging the venue
+    # anyway reported DISCONNECTED from regions Binance geo-blocks, flagging a
+    # paper-only deploy as degraded over a host it never uses. With credentials
+    # the venue is what live orders need, so that is what gets probed.
+    live_creds = bool(settings.binance_api_key and settings.binance_secret)
+    client = get_binance_client()
+    binance_probe = client.ping() if live_creds else client.ping_market_data()
+    binance_ok, binance_ms, binance_err = await _timed(binance_probe)
     subsystems["binance_rest"] = {
         **_entry(binance_ok, binance_ms, binance_err),
         "testnet": settings.binance_testnet,
+        "host": "trading" if live_creds else "market_data",
     }
 
     # ── Market data stream freshness ─────────────────────────────────
@@ -213,7 +225,7 @@ async def system_health_center(user: CurrentUser, db: DBSession) -> dict[str, An
     # paper-only without them and live trading is gated behind explicit flags —
     # so the engine is reported healthy (idle), not as a failure. It only trades
     # live when credentials AND the two mainnet flags are all set.
-    creds = bool(settings.binance_api_key and settings.binance_secret)
+    creds = live_creds
     subsystems["execution_engine"] = {
         "status": "READY" if creds else "NO_CREDENTIALS",
         "healthy": True,
