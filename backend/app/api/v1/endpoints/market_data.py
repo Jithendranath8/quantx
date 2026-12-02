@@ -108,7 +108,7 @@ async def get_price(
     symbol: SymbolQuery = "BTCUSDT",
 ) -> dict[str, Any]:
     """Fetch the last traded price."""
-    return {"symbol": symbol.upper(), "price": await get_binance_client().get_price(symbol)}
+    return {"symbol": symbol.upper(), "price": await get_binance_client().get_reference_price(symbol)}
 
 
 @router.get(

@@ -262,6 +262,9 @@ class FakeBinanceClient:
     async def get_price(self, symbol: str) -> float:
         return self.price
 
+    async def get_reference_price(self, symbol: str) -> float:
+        return self.price
+
     async def get_ticker_24h(self, symbol: str | None = None) -> dict:
         return {
             "symbol": (symbol or "BTCUSDT").upper(),

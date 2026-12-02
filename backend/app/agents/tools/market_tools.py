@@ -29,7 +29,7 @@ class GetPriceTool(Tool[_SymbolArgs]):
     async def _run(self, args: _SymbolArgs, ctx: ToolContext) -> ToolResult:
         if ctx.client is None:
             return self._err("No exchange client available in context.")
-        price = await ctx.client.get_price(args.symbol.upper())
+        price = await ctx.client.get_reference_price(args.symbol.upper())
         return self._ok({"symbol": args.symbol.upper(), "price": price})
 
 

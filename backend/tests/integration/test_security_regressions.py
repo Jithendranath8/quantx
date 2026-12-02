@@ -275,6 +275,9 @@ class _Market:
     async def get_price(self, symbol: str) -> float:
         return self.price
 
+    async def get_reference_price(self, symbol: str) -> float:
+        return self.price
+
 
 @pytest.mark.integration
 class TestPaperSweep:

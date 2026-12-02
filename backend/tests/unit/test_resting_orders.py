@@ -32,6 +32,9 @@ class MovablePriceClient:
     async def get_price(self, symbol: str) -> float:
         return self.price
 
+    async def get_reference_price(self, symbol: str) -> float:
+        return self.price
+
 
 async def account_with_balance(
     session: AsyncSession, user: User, balance: float = 100_000.0

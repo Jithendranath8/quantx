@@ -29,6 +29,9 @@ class FixedPriceClient:
     async def get_price(self, symbol: str) -> float:
         return self.price
 
+    async def get_reference_price(self, symbol: str) -> float:
+        return self.price
+
 
 async def funded(session: AsyncSession, user: User, client: FixedPriceClient) -> tuple[PaperTradingService, object]:
     service = PaperTradingService(session, client=client)

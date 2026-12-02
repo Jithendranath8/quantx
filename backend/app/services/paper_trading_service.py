@@ -134,7 +134,7 @@ class PaperTradingService:
         order_type = req.order_type.upper()
 
         if market_price is None:
-            market_price = await self._client.get_price(symbol)
+            market_price = await self._client.get_reference_price(symbol)
 
         # A resting order does not touch balance or position until it triggers.
         if order_type != "MARKET":
@@ -275,7 +275,7 @@ class PaperTradingService:
         prices: dict[str, float] = {}
         for symbol in {o.symbol for o in pending}:
             try:
-                prices[symbol] = await self._client.get_price(symbol)
+                prices[symbol] = await self._client.get_reference_price(symbol)
             except Exception as exc:
                 logger.warning("pending_order_price_failed", symbol=symbol, error=str(exc))
 
@@ -471,7 +471,7 @@ class PaperTradingService:
         positions = await self.get_positions(user_id, account_id)
         for position in positions:
             try:
-                price = await self._client.get_price(position.symbol)
+                price = await self._client.get_reference_price(position.symbol)
             except Exception as exc:
                 logger.warning("mark_to_market_price_failed", symbol=position.symbol, error=str(exc))
                 continue
@@ -550,7 +550,7 @@ class PaperTradingService:
         market cannot be reached the stored price is used rather than blocking.
         """
         try:
-            return await self._client.get_price(position.symbol)
+            return await self._client.get_reference_price(position.symbol)
         except Exception as exc:
             logger.warning("paper_mark_price_failed", symbol=position.symbol, error=str(exc))
             return position.current_price
