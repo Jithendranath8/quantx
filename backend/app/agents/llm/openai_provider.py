@@ -9,11 +9,12 @@ now with tool calling on top.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, RateLimitError
 
 from app.agents.llm.base import ChatMessage, LLMProvider, LLMResponse, LLMUsage, ToolCall
 from app.core.config import get_settings
@@ -23,6 +24,28 @@ logger = get_logger(__name__)
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 REQUEST_TIMEOUT_SECONDS = 90.0
+
+# Free tiers meter tokens per minute (Groq: 8,000 for gpt-oss-120b), and one
+# multi-agent run spends more than that in a burst. The provider says how long
+# to wait — usually under a second — so a 429 is waited out a few times instead
+# of failing the whole run. A long wait (a daily quota) is not worth holding a
+# request open for, so that fails at once.
+RATE_LIMIT_RETRIES = 4
+MAX_RATE_LIMIT_WAIT_SECONDS = 20.0
+
+
+def _rate_limit_wait_seconds(exc: RateLimitError, attempt: int) -> float:
+    """Seconds to wait before retrying, from the provider's headers when it sent them."""
+    headers = exc.response.headers if exc.response is not None else {}
+    for name, scale in (("retry-after-ms", 0.001), ("retry-after", 1.0)):
+        raw = headers.get(name)
+        if raw is None:
+            continue
+        try:
+            return max(float(raw) * scale, 0.0)
+        except ValueError:
+            continue
+    return float(2**attempt)
 
 
 class OpenAIProvider(LLMProvider):
@@ -68,7 +91,7 @@ class OpenAIProvider(LLMProvider):
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
 
-        response = await self._client.chat.completions.create(**kwargs)
+        response = await self._create_with_rate_limit_retry(kwargs)
         choice = response.choices[0]
         message = choice.message
 
@@ -94,6 +117,18 @@ class OpenAIProvider(LLMProvider):
             usage=usage,
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
+
+    async def _create_with_rate_limit_retry(self, kwargs: dict[str, Any]) -> Any:
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            try:
+                return await self._client.chat.completions.create(**kwargs)
+            except RateLimitError as exc:
+                wait = _rate_limit_wait_seconds(exc, attempt)
+                if attempt == RATE_LIMIT_RETRIES or wait > MAX_RATE_LIMIT_WAIT_SECONDS:
+                    raise
+                logger.warning("llm_rate_limited", model=self._model, attempt=attempt + 1, wait_seconds=round(wait, 2))
+                await asyncio.sleep(wait)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod
     def _to_openai_message(m: ChatMessage) -> dict[str, Any]:

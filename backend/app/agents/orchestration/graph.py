@@ -144,7 +144,16 @@ class QuantXOrchestrator:
         runner = AgentRunner(
             self._provider, sub, self._ctx, temperature=self._temperature, max_tokens=self._max_tokens
         )
-        result = await runner.run(spec.system_prompt, spec.task(state.symbol))
+        # A model call that fails (rate limit, quota, outage) must not abort the
+        # whole run with a 500: the specialist reports that it had no view, and
+        # synthesis and the validator decide on what remains -- WAIT when that
+        # is not enough. Nothing is acted on because of an exception.
+        try:
+            result = await runner.run(spec.system_prompt, spec.task(state.symbol))
+            summary, tool_calls = result.final_text, len(result.tool_invocations)
+        except Exception as exc:
+            logger.error("specialist_failed", agent=spec.key, error=type(exc).__name__)
+            summary, tool_calls = f"Unavailable: the model call failed ({type(exc).__name__}).", 0
 
         data: dict[str, Any] = {}
         if spec.key == RISK_OFFICER.key:
@@ -157,25 +166,28 @@ class QuantXOrchestrator:
                 if risk_state.ok and isinstance(risk_state.data, dict)
                 else True
             )
-        return SpecialistReport(
-            agent=spec.key,
-            summary=result.final_text,
-            tool_calls=len(result.tool_invocations),
-            data=data,
-        )
+        return SpecialistReport(agent=spec.key, summary=summary, tool_calls=tool_calls, data=data)
 
     async def _synthesis_node(self, state: OrchestrationState) -> dict[str, Any]:
         prompt = self._build_synthesis_prompt(state)
-        response = await self._provider.chat(
-            [
-                ChatMessage(role="system", content=SYNTHESIS_SYSTEM_PROMPT),
-                ChatMessage(role="user", content=prompt),
-            ],
-            tools=None,
-            temperature=self._temperature,
-            max_tokens=self._max_tokens,
-        )
-        decision = self._parse_and_validate(response.text, state)
+        try:
+            response = await self._provider.chat(
+                [
+                    ChatMessage(role="system", content=SYNTHESIS_SYSTEM_PROMPT),
+                    ChatMessage(role="user", content=prompt),
+                ],
+                tools=None,
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
+            )
+            decision = self._parse_and_validate(response.text, state)
+        except Exception as exc:
+            logger.error("synthesis_failed", error=type(exc).__name__)
+            decision = AgentDecision(
+                action="WAIT",
+                confidence=0.0,
+                reasoning=f"Synthesis unavailable: the model call failed ({type(exc).__name__}).",
+            )
         return {
             "final_decision": decision.model_dump(),
             "log": [*state.log, f"synthesis: {decision.action}"],

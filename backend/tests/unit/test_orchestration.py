@@ -130,3 +130,54 @@ async def test_execution_places_paper_order_when_enabled(
     assert state.executed_order is not None
     assert state.executed_order.get("status") == "FILLED"
     assert state.executed_order.get("side") == "BUY"
+
+
+class FailingProvider(OrchestrationFakeProvider):
+    """Every model call fails, as when a free-tier rate limit is exhausted."""
+
+    def __init__(self, *, fail_synthesis_only: bool = False) -> None:
+        super().__init__(VALID_BUY)
+        self._fail_synthesis_only = fail_synthesis_only
+
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        temperature: float = 0.1,
+        max_tokens: int = 1200,
+    ) -> LLMResponse:
+        is_synthesis = "lead portfolio strategist" in (messages[0].content if messages else "")
+        if is_synthesis or not self._fail_synthesis_only:
+            raise RuntimeError("rate limit reached")
+        return await super().chat(messages, tools, temperature=temperature, max_tokens=max_tokens)
+
+
+async def test_failed_model_calls_end_in_wait_not_an_error(
+    db_session: AsyncSession, test_user: User
+) -> None:
+    """A provider outage used to escape the run as a 500. It now fails closed:
+    each specialist reports it had no view, and nothing is traded."""
+    await PaperTradingService(db_session).create_account(
+        test_user.id, CreatePaperAccountRequest(name="Agent", initial_balance=100_000.0)
+    )
+    orch = build_orchestrator(FailingProvider(), _ctx(db_session, test_user, allow_mutations=True))
+    state = await orch.run("BTCUSDT")
+
+    assert set(state.reports) == {"market", "technical", "quant", "risk"}
+    assert all("Unavailable" in report.summary for report in state.reports.values())
+    assert state.final_decision is not None
+    assert state.final_decision["action"] == "WAIT"
+    assert state.executed_order is None
+
+
+async def test_failed_synthesis_ends_in_wait(db_session: AsyncSession, test_user: User) -> None:
+    orch = build_orchestrator(
+        FailingProvider(fail_synthesis_only=True), _ctx(db_session, test_user, allow_mutations=True)
+    )
+    state = await orch.run("BTCUSDT")
+
+    assert state.final_decision is not None
+    assert state.final_decision["action"] == "WAIT"
+    assert "Synthesis unavailable" in state.final_decision["reasoning"]
+    assert state.executed_order is None
