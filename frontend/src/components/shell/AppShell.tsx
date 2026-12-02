@@ -13,8 +13,17 @@ import { recordVisit } from '../../lib/onboarding';
 import { useApi, usePolling } from '../../lib/useApi';
 import type { SystemHealth } from '../../lib/types';
 
-/** Header status pill, driven by the real health endpoint. */
+/**
+ * Header status pill. System health describes the deployment, not the user's
+ * account, so only operators see it; the API refuses everyone else.
+ */
 function SystemStatus() {
+  const { user } = useAuth();
+  return user?.is_superuser ? <SystemStatusPill /> : null;
+}
+
+/** The pill itself, driven by the real health endpoint. */
+function SystemStatusPill() {
   const health = useApi<SystemHealth>(() => api.get<SystemHealth>('/health/system').then((r) => r.data));
   usePolling(() => health.reload(), 60_000);
 

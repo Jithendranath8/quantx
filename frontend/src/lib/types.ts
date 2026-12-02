@@ -331,6 +331,13 @@ export interface SubsystemHealth {
   [key: string]: unknown;
 }
 
+/** Where a live order would go (GET /live/venue). */
+export interface ExecutionVenue {
+  status: 'READY' | 'NO_CREDENTIALS';
+  testnet: boolean;
+  mainnet_trading_enabled: boolean;
+}
+
 export interface SystemHealth {
   status: string;
   checked_at: string;

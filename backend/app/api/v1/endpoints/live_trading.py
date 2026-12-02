@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
+from app.core.config import get_settings
 from app.core.dependencies import CurrentUser, DBSession, LiveTrader, RateLimiter
 from app.schemas.live_trading import LiveOrderRequest, LiveOrderResponse
 from app.services.kill_switch import KillSwitchService
@@ -132,3 +133,24 @@ async def deactivate_kill_switch(
 async def kill_switch_status(user: CurrentUser, db: DBSession) -> dict[str, Any]:
     """Report whether trading is currently halted for this user."""
     return await KillSwitchService(db).get_status(user.id)
+
+
+@router.get(
+    "/venue",
+    summary="Where a live order would go",
+)
+async def execution_venue(user: CurrentUser) -> dict[str, Any]:
+    """Report the execution venue: no exchange, the testnet, or mainnet.
+
+    The Live Trading page must say plainly whether an order uses real money, so
+    this is open to every signed-in user, unlike the full system health report.
+    It exposes only the two flags behind that answer and whether credentials
+    are set, never the credentials themselves.
+    """
+    settings = get_settings()
+    has_credentials = bool(settings.binance_api_key and settings.binance_secret)
+    return {
+        "status": "READY" if has_credentials else "NO_CREDENTIALS",
+        "testnet": settings.binance_testnet,
+        "mainnet_trading_enabled": settings.mainnet_trading_enabled,
+    }

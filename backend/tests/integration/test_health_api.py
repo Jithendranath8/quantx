@@ -30,11 +30,45 @@ class TestHealthEndpoints:
         assert set(checks) == {"database", "redis"}
 
     @pytest.mark.asyncio
-    async def test_system_health_measures_subsystems(
+    async def test_system_health_is_for_operators_only(
         self, client: AsyncClient, auth_headers: dict, stub_binance
     ) -> None:
-        """Every subsystem carries a measured healthy flag, not a fixed label."""
+        """The report describes the deployment, not the caller's account, so an
+        ordinary signed-in user is refused it."""
         response = await client.get("/api/v1/health/system", headers=auth_headers)
+        assert response.status_code == 403
+        assert "subsystems" not in response.json()
+
+    @pytest.mark.asyncio
+    async def test_every_user_can_see_where_live_orders_go(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
+    ) -> None:
+        """The Live Trading page must still say whether orders use real money,
+        without the operator report and without exposing any credential."""
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "binance_api_key", "real-key-value")
+        monkeypatch.setattr(get_settings(), "binance_secret", "real-secret-value")
+        monkeypatch.setattr(get_settings(), "binance_testnet", True)
+        monkeypatch.setattr(get_settings(), "allow_mainnet_trading", False)
+        response = await client.get("/api/v1/live/venue", headers=auth_headers)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body == {"status": "READY", "testnet": True, "mainnet_trading_enabled": False}
+        assert "real-key-value" not in response.text and "real-secret-value" not in response.text
+
+    @pytest.mark.asyncio
+    async def test_live_venue_needs_a_signed_in_user(self, client: AsyncClient) -> None:
+        response = await client.get("/api/v1/live/venue")
+        assert response.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_system_health_measures_subsystems(
+        self, client: AsyncClient, admin_headers: dict, stub_binance
+    ) -> None:
+        """Every subsystem carries a measured healthy flag, not a fixed label."""
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         assert response.status_code == 200
         data = response.json()
 
@@ -54,12 +88,12 @@ class TestHealthEndpoints:
 
     @pytest.mark.asyncio
     async def test_serverless_subsystems_are_not_reported_as_failures(
-        self, client: AsyncClient, auth_headers: dict, stub_binance
+        self, client: AsyncClient, admin_headers: dict, stub_binance
     ) -> None:
         """On the serverless/free deploy, no Celery worker and no exchange
         credentials are the intended configuration — not an outage — so neither
         drags the system into DEGRADED."""
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         subsystems = response.json()["subsystems"]
 
         # No worker running + worker not expected (default) => cron mode, healthy.
@@ -76,7 +110,7 @@ class TestHealthEndpoints:
 
     @pytest.mark.asyncio
     async def test_cron_mode_does_not_ping_the_broker(
-        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+        self, client: AsyncClient, admin_headers: dict, stub_binance, monkeypatch
     ) -> None:
         """With no worker expected, nothing answers a broker ping, so it only
         ever ran to its timeout and made every dashboard load seconds slower."""
@@ -86,13 +120,13 @@ class TestHealthEndpoints:
             raise AssertionError("broker was pinged in cron mode")
 
         monkeypatch.setattr(health, "_celery_status", _must_not_run)
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         assert response.status_code == 200
         assert response.json()["subsystems"]["celery_workers"]["status"] == "CRON_MODE"
 
     @pytest.mark.asyncio
     async def test_paper_only_deploy_probes_the_market_data_host(
-        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+        self, client: AsyncClient, admin_headers: dict, stub_binance, monkeypatch
     ) -> None:
         """Without credentials nothing uses the trading venue, so a venue that
         is geo-blocked from this region must not mark the platform degraded."""
@@ -104,14 +138,14 @@ class TestHealthEndpoints:
             return False
 
         monkeypatch.setattr(stub_binance, "ping", _venue_blocked, raising=False)
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         binance = response.json()["subsystems"]["binance_rest"]
         assert binance["host"] == "market_data"
         assert binance["healthy"] is True
 
     @pytest.mark.asyncio
     async def test_live_credentials_probe_the_trading_venue(
-        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+        self, client: AsyncClient, admin_headers: dict, stub_binance, monkeypatch
     ) -> None:
         """Live orders need the venue, so with credentials an unreachable venue shows."""
         from app.core.config import get_settings
@@ -123,14 +157,14 @@ class TestHealthEndpoints:
             return False
 
         monkeypatch.setattr(stub_binance, "ping", _venue_blocked, raising=False)
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         binance = response.json()["subsystems"]["binance_rest"]
         assert binance["host"] == "trading"
         assert binance["healthy"] is False
 
     @pytest.mark.asyncio
     async def test_expected_worker_that_is_down_is_reported(
-        self, client: AsyncClient, auth_headers: dict, stub_binance, monkeypatch
+        self, client: AsyncClient, admin_headers: dict, stub_binance, monkeypatch
     ) -> None:
         """A stack that runs a dedicated worker still surfaces a dead one."""
         from app.api.v1.endpoints import health
@@ -142,18 +176,18 @@ class TestHealthEndpoints:
             return False, {"worker_count": 0, "error": "timeout"}
 
         monkeypatch.setattr(health, "_celery_status", _no_reply)
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         celery = response.json()["subsystems"]["celery_workers"]
         assert celery["status"] == "UNAVAILABLE"
         assert celery["healthy"] is False
 
     @pytest.mark.asyncio
     async def test_system_health_reflects_a_tripped_breaker(
-        self, client: AsyncClient, auth_headers: dict, stub_binance
+        self, client: AsyncClient, admin_headers: dict, stub_binance
     ) -> None:
         """Halting trading shows up in the health report."""
-        await client.post("/api/v1/risk/circuit-breaker/toggle?active=true", headers=auth_headers)
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        await client.post("/api/v1/risk/circuit-breaker/toggle?active=true", headers=admin_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         risk = response.json()["subsystems"]["risk_engine"]
         assert risk["status"] == "CIRCUIT_BREAKER_HALT"
         assert risk["healthy"] is False
@@ -170,10 +204,10 @@ class TestAIServiceHealth:
 
     @pytest.mark.asyncio
     async def test_no_key_reports_not_configured(
-        self, client: AsyncClient, auth_headers: dict, stub_binance
+        self, client: AsyncClient, admin_headers: dict, stub_binance
     ) -> None:
         """Tests run without an OpenAI key, and the probe says so."""
-        response = await client.get("/api/v1/health/system", headers=auth_headers)
+        response = await client.get("/api/v1/health/system", headers=admin_headers)
         ai = response.json()["subsystems"]["ai_service"]
         assert ai["status"] == "NOT_CONFIGURED"
         assert ai["healthy"] is False

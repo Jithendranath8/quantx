@@ -4,7 +4,7 @@ import { AlertTriangle, FlaskConical, PlugZap, Power, Siren, Zap } from 'lucide-
 import api from '../lib/api';
 import { formatDateTime, formatNumber, formatUsd } from '../lib/format';
 import { useAction, useApi } from '../lib/useApi';
-import type { KillSwitchStatus, LiveOrder, SystemHealth } from '../lib/types';
+import type { ExecutionVenue, KillSwitchStatus, LiveOrder } from '../lib/types';
 import {
   AsyncSection,
   Badge,
@@ -36,16 +36,16 @@ function statusTone(status: string): 'positive' | 'negative' | 'warning' | 'neut
 }
 
 /**
- * Where an order would actually go, read from the execution engine's health
- * entry. Ambiguity here is how people trade real money by accident.
+ * Where an order would actually go, read from the server's execution venue.
+ * Ambiguity here is how people trade real money by accident.
  */
 function VenueBanner() {
-  const health = useApi<SystemHealth>(() => api.get<SystemHealth>('/health/system').then((r) => r.data));
-  const engine = health.data?.subsystems.execution_engine;
+  const venue = useApi<ExecutionVenue>(() => api.get<ExecutionVenue>('/live/venue').then((r) => r.data));
+  const engine = venue.data;
   if (!engine) {
     return (
       <div role="status" className="rounded-2xl border border-white/[0.07] px-5 py-4 text-sm text-zinc-500">
-        {health.error ? 'Could not determine the execution venue — treat orders as real.' : 'Checking where orders go…'}
+        {venue.error ? 'Could not determine the execution venue — treat orders as real.' : 'Checking where orders go…'}
       </div>
     );
   }

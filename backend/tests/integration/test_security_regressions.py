@@ -768,6 +768,15 @@ class TestOperatorCli:
             async with test_session_factory() as session:
                 assert (await session.get(User, user_id)).can_trade_live is False  # type: ignore[union-attr]
             assert await cli._set_live_trading("nobody@quantx.io", True) == 1
+
+            # Operator access (system health) is granted the same way, and only that way.
+            assert await cli._set_operator(email.upper(), True) == 0
+            async with test_session_factory() as session:
+                assert (await session.get(User, user_id)).is_superuser is True  # type: ignore[union-attr]
+            assert await cli._set_operator(email, False) == 0
+            async with test_session_factory() as session:
+                assert (await session.get(User, user_id)).is_superuser is False  # type: ignore[union-attr]
+            assert await cli._set_operator("nobody@quantx.io", True) == 1
         finally:
             async with test_session_factory() as session:
                 user = await session.get(User, user_id)

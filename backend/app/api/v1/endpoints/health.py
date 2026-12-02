@@ -23,7 +23,7 @@ from app.agents.single_shot import FALLBACK_REASONING_PREFIX
 from app.connectors.binance_client import get_binance_client
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
-from app.core.dependencies import CurrentUser, DBSession, RateLimiter
+from app.core.dependencies import CurrentUser, DBSession, RateLimiter, SuperUser
 from app.core.logging import get_logger
 from app.core.metrics import SYSTEM_HEALTH_GAUGE
 from app.core.redis import get_redis_client
@@ -107,12 +107,13 @@ async def stream_status(user: CurrentUser) -> dict[str, Any]:
     # Each call probes the broker and the exchange, so it is throttled.
     dependencies=[Depends(RateLimiter("health_system", max_requests=20))],
 )
-async def system_health_center(user: CurrentUser, db: DBSession) -> dict[str, Any]:
+async def system_health_center(user: SuperUser, db: DBSession) -> dict[str, Any]:
     """Probe every subsystem and report measured status.
 
-    Operational detail (raw probe errors, worker names, the model endpoint,
-    platform-wide AI call counts) is returned to
-    superusers only. Everyone else gets the same statuses without it.
+    Operators (superusers, granted with ``python -m app.cli grant-operator``)
+    only: the report describes the deployment, not the caller's account, and
+    every call probes shared infrastructure. The redaction below is kept as a
+    second line of defence should the route ever be opened up again.
     """
     settings = get_settings()
     subsystems: dict[str, Any] = {}

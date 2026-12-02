@@ -174,7 +174,14 @@ function HealthGrid({ health }: { health: SystemHealth }) {
 export default function DashboardPage() {
   const { user } = useAuth();
   const portfolio = useApi<PortfolioSummary>(() => api.get<PortfolioSummary>('/analytics/portfolio').then((r) => r.data));
-  const health = useApi<SystemHealth>(() => api.get<SystemHealth>('/health/system').then((r) => r.data));
+  // System health is operator-only: the API refuses everyone else, so the card
+  // is neither requested nor shown for them.
+  const isOperator = user?.is_superuser === true;
+  const health = useApi<SystemHealth>(
+    () => api.get<SystemHealth>('/health/system').then((r) => r.data),
+    [isOperator],
+    { enabled: isOperator },
+  );
   const accounts = useApi<PaperAccount[]>(() => api.get<PaperAccount[]>('/paper/accounts').then((r) => r.data));
   const [dismissed, setDismissed] = useState(isOnboardingDismissed);
 
@@ -195,8 +202,8 @@ export default function DashboardPage() {
             {greeting()}, <em className="text-brand-400">{name}.</em>
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-zinc-400">
-            Your paper portfolio and the health of the platform. Everything here is simulated unless live trading is
-            explicitly enabled on the server.
+            {isOperator ? 'Your paper portfolio and the health of the platform.' : 'Your paper portfolio.'} Everything
+            here is simulated unless live trading is explicitly enabled on the server.
           </p>
         </div>
         {dismissed && (
@@ -288,9 +295,11 @@ export default function DashboardPage() {
         </Card>
 
         <div className="space-y-6">
-          <Card title="System Health" icon={<Activity className="w-4 h-4" />}>
-            <AsyncSection state={health}>{(data) => <HealthGrid health={data} />}</AsyncSection>
-          </Card>
+          {isOperator && (
+            <Card title="System Health" icon={<Activity className="w-4 h-4" />}>
+              <AsyncSection state={health}>{(data) => <HealthGrid health={data} />}</AsyncSection>
+            </Card>
+          )}
 
           <Card title="Jump into a workspace">
             <ul className="grid grid-cols-2 gap-px bg-white/[0.04]">
