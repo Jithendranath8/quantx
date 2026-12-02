@@ -5,10 +5,25 @@ import type { ApiError, Tokens } from './types';
 export const ACCESS_TOKEN_KEY = 'quantx_token';
 export const REFRESH_TOKEN_KEY = 'quantx_refresh_token';
 
-// Default to the same-origin nginx proxy path. For a split deploy (static
-// frontend + separate API host), set VITE_API_BASE_URL at build time to the
-// API's absolute base, e.g. https://quantx-api.onrender.com/api/v1.
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+const API_PREFIX = '/api/v1';
+
+/**
+ * Default to the same-origin nginx proxy path. For a split deploy (static
+ * frontend + separate API host), VITE_API_BASE_URL is set at build time to the
+ * API host. Every route lives under /api/v1, so a bare origin
+ * ("https://api.example.com") gets the prefix added here: setting the host
+ * without the path once sent every request, sign-in included, to a 404.
+ */
+export function resolveApiBaseUrl(raw: string | undefined): string {
+  const value = raw?.trim().replace(/\/+$/, '');
+  if (!value) return API_PREFIX;
+  if (!/^https?:\/\//i.test(value)) return value;
+  const url = new URL(value);
+  if (url.pathname === '' || url.pathname === '/') return `${url.origin}${API_PREFIX}`;
+  return value;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 const api = axios.create({
   baseURL: API_BASE_URL,
